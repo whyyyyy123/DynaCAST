@@ -10,16 +10,13 @@ import torch
 from torch import nn
 
 from dynacast.config import DynaCASTConfig, EnvironmentConfig, TrainingConfig
-from dynacast.environment import DeliverySCM, Intervention
-from dynacast.model import DynaCAST, RegisterState
-from dynacast.objectives import (
-    allowed_loss,
-    bellman_targets,
-    boundary_invariance_loss,
-    consistency_loss,
-    factual_loss,
-    recursive_metric_loss,
-)
+from dynacast.environment import DeliverySCM, Intervention, factual_batch
+from dynacast.evaluation import evaluate
+from dynacast.model import DynaCAST
+from dynacast.objectives import factual_loss
+from dynacast.policy import grpo_loss, rollout
+from dynacast.registers import RegisterState
+from dynacast.splicing import core_losses
 
 
 def resolve_device(name):
@@ -44,135 +41,6 @@ def build_model(environment):
             }
         )
     )
-
-
-def factual_batch(env, n, rng, device):
-    batch = env.factual_batch(n, rng)
-    return {k: v if k == "state" else v.to(device) for k, v in batch.items()}
-
-
-def grpo_loss(log_probs, old_log_probs, rewards, clip):
-    advantages = rewards - rewards.mean(1, keepdim=True)
-    advantages = advantages / rewards.std(1, keepdim=True, unbiased=False).clamp_min(1e-4)
-    ratio = (log_probs - old_log_probs).exp()
-    clipped = ratio.clamp(1.0 - clip, 1.0 + clip)
-    return -torch.minimum(ratio * advantages, clipped * advantages).mean()
-
-
-@torch.no_grad()
-def rollout(model, env, state, rng, depth, group_size=1):
-    device = model.beta.device
-    history = env.render_history(state, rng)
-    index = torch.arange(len(state.goal)).repeat_interleave(group_size)
-    state = state.index(index)
-    z = model.encode(history[index].to(device))
-    done = torch.zeros(len(index), dtype=torch.bool)
-    features, actions, active = [], [], []
-    for _ in range(depth):
-        x = torch.cat([v.mean(1) for v in z.components()], -1)
-        logits = model.policy_head(x)
-        action = (
-            logits.argmax(-1)
-            if group_size == 1
-            else torch.multinomial(logits.softmax(-1), 1).squeeze(1)
-        )
-        active.append(~done)
-        features.append(x)
-        actions.append(action)
-        state, signals = env.step(state, action.cpu())
-        done = done | signals[:, 0].bool()
-        event = env.render_history(state, rng, action.cpu())
-        z = model.update(z, event[:, :4].to(device), action)
-    return (
-        torch.stack(features),
-        torch.stack(actions),
-        torch.stack(active).to(device),
-        done.view(-1, group_size).float().to(device),
-    )
-
-
-def core_losses(model, target, env, rng, cfg, family):
-    device = model.beta.device
-    batch = factual_batch(env, cfg.pair_batch_size, rng, device)
-    state = batch["state"]
-    other = env.sample_states(cfg.pair_batch_size, rng)
-    left = model.encode(batch["history"])
-    right = model.encode(env.render_history(other, rng).to(device))
-    targets = bellman_targets(model, target, env, state, other, rng, cfg)
-    global_loss, typed = recursive_metric_loss(model, left, right, targets)
-
-    # The donor and recipient agree on every coordinate outside the reset.
-    reset = env.intervene(state, family)
-    changed_history = env.render_history(reset, rng).to(device)
-    changed_history[:, 4:] = batch["history"][:, 4:]
-    changed = model.encode(changed_history)
-    invariant = boundary_invariance_loss(model, left, changed, family)
-    splice = RegisterState(
-        *(
-            y.detach() if i == int(family) else x
-            for i, (x, y) in enumerate(zip(left.components(), changed.components()), 1)
-        )
-    )
-    alignment = []
-    for _ in range(cfg.depth):
-        action = env.optimal_action(reset)
-        reset, _ = env.step(reset, action)
-        event = env.render_history(reset, rng, action).to(device)
-        alignment.append(consistency_loss(model, event, splice, action.to(device)))
-        splice = model.update(splice, event[:, :4], action.to(device))
-
-    factual = factual_batch(env, cfg.batch_size, rng, device)
-    z = model.encode(factual["history"])
-    alignment.append(consistency_loss(model, factual["next_history"], z, factual["action"]))
-    return torch.stack(
-        [
-            global_loss,
-            allowed_loss(model, z, factual),
-            torch.stack(alignment).mean(),
-            typed,
-            invariant,
-        ]
-    )
-
-
-@torch.no_grad()
-def evaluate(model, environment, generator, device, cfg):
-    model.eval()
-    batch = factual_batch(environment, 64, generator, device)
-    encoded = model.encode(batch["history"])
-    output = model.readout(encoded)
-    metrics = {
-        key + "_accuracy": float(
-            (output[key].argmax(-1) == batch[key if key != "policy" else "action"]).float().mean()
-        )
-        for key in ("goal", "world", "route", "policy")
-    }
-    state = batch["state"]
-    donor = environment.sample_states(len(state.goal), generator)
-    targets = bellman_targets(model, model, environment, state, donor, generator, cfg)
-    distance = model.distance(
-        encoded, model.encode(environment.render_history(donor, generator).to(device))
-    )
-    metrics["heldout_operator_residual"] = float((distance - targets.global_target).abs().mean())
-    metrics["target_additivity_error"] = float(
-        (targets.global_target - targets.component_target @ model.beta).abs().max()
-    )
-    for family, name in (
-        (Intervention.GOAL, "goal"),
-        (Intervention.WORLD, "world"),
-        (Intervention.ROUTE, "route"),
-    ):
-        changed = environment.intervene(state, family)
-        changed_output = model.readout(
-            model.encode(environment.render_history(changed, generator).to(device))
-        )
-        metrics[f"{name}_intervention_accuracy"] = float(
-            (changed_output[name].argmax(-1) == getattr(changed, name).to(device)).float().mean()
-        )
-    metrics["deployment_success"] = float(
-        rollout(model, environment, state, generator, cfg.depth)[-1].mean()
-    )
-    return metrics
 
 
 def train(environment_config: EnvironmentConfig, train_config: TrainingConfig, output_dir: Path):

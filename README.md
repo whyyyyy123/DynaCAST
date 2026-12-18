@@ -2,7 +2,7 @@
 
 **DynaCAST: Intervention-Grounded State for Long-Horizon Language Agents**
 
-This repository implements the recursive Core objective in Section 2 and the DeliverySCM workflow in Appendix E.26. A compact Transformer encodes observable events. Four tokens each represent the goal, world and plan. At deployment the agent updates these tokens after each action and observation. Simulator resets are confined to training and diagnostics.
+DynaCAST learns persistent agent state from controlled changes to destinations, physical conditions and routes. A compact Transformer encodes observable events. Four tokens each represent the goal, world and plan. At deployment the agent updates these tokens after each action and observation. Simulator resets are confined to training and diagnostics.
 
 ## Quick check
 
@@ -37,4 +37,14 @@ The default environment has 72 physical states and 16 controls. Histories encode
 2. **Metric learning** freezes the policy head. Each control induces paired continuation samples. Two log-domain Sinkhorn solves use the global signal and EMA successor costs. The learner evaluates unregularized costs under these couplings and selects a single maximizing control. Success maps to G, feasibility and mutation to W, and route response to P. Their component weights are 1/4, 1/2 and 1/4. The same witness supervises all three components. Development batches set the loss scales and coupling temperature. Recurrent consistency compares tokens, policy distributions and distances on factual and spliced transitions.
 3. **Policy learning** freezes the representation and applies clipped group-relative policy updates to recurrent delivery trajectories. The evaluation reports closed-loop delivery success separately from single-action agreement.
 
-The finite environment uses exhaustive control enumeration and the one-step EMA Bellman backup of Equations 4–6. The depth setting controls executable splice alignment and policy rollouts. The scripts target this environment and compact backbone.
+The finite environment uses exhaustive control enumeration and the one-step EMA Bellman backup. The depth setting controls executable splice alignment and policy rollouts. The scripts target this environment and compact backbone.
+
+## Inspect a checkpoint
+
+```bash
+source scripts/env.sh
+python scripts/analyze_checkpoint.py outputs/check/model.pt --samples 2 4 8
+python scripts/sweep_discount.py --discounts 0.8 0.9 0.95
+```
+
+The checkpoint report pairs each physical state with all four reset families using identical observation noise. It reports action changes and register distances, then measures component errors and maximizing-control frequencies on the same state pairs at each sample count. The identity row measures the response to an unchanged observation. The discount sweep solves the finite model independently of the trained encoder.

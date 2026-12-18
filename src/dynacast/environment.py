@@ -146,3 +146,8 @@ class DeliverySCM:
             signal=signal,
             next_history=self.render_history(successor, generator, action),
         )
+
+
+def factual_batch(env, n, rng, device):
+    batch = env.factual_batch(n, rng)
+    return {k: v if k == "state" else v.to(device) for k, v in batch.items()}

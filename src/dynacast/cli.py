@@ -7,10 +7,11 @@ from pathlib import Path
 import torch
 import yaml
 
-from dynacast.config import EnvironmentConfig, TrainingConfig
 from dynacast.checkpoint import load_model
+from dynacast.config import EnvironmentConfig, TrainingConfig
 from dynacast.environment import DeliverySCM
-from dynacast.train import evaluate, resolve_device, train
+from dynacast.evaluation import evaluate
+from dynacast.train import resolve_device, train
 
 
 def load_config(path: Path, smoke: bool) -> tuple[EnvironmentConfig, TrainingConfig]:

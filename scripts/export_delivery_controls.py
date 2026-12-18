@@ -1,12 +1,11 @@
 """Export the actual finite controls used by the delivery example."""
 
-from dataclasses import asdict
 import json
+from dataclasses import asdict
 from pathlib import Path
 
 from dynacast.cli import load_config
 from dynacast.environment import DeliverySCM
-
 
 root = Path(__file__).resolve().parents[1]
 config, training = load_config(root / "configs/dynacast-delivery.yaml", smoke=True)

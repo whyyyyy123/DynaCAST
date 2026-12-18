@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dynacast"
+version = "0.1.0"
+description = "DynaCAST executable-intervention reference artifact"
+requires-python = ">=3.11"
+dependencies = ["torch>=2.6,<2.12", "PyYAML>=6,<7"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.3,<10"]
+
+[project.scripts]
+dynacast-train = "dynacast.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["dynacast*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

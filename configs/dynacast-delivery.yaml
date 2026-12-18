@@ -1,0 +1,21 @@
+environment:
+  num_goals: 3
+  history_length: 8
+  noise_vocab_size: 8
+training:
+  seed: 17
+  device: auto
+  batch_size: 32
+  pair_batch_size: 24
+  continuations: 16
+  depth: 4
+  stage1_steps: 800
+  stage2_steps: 1600
+  stage3_steps: 600
+  representation_lr: 0.00002
+  policy_lr: 0.000005
+  weight_decay: 0.05
+  ema_decay: 0.99
+  sinkhorn_iterations: 50
+  policy_group_size: 8
+  policy_clip: 0.2
